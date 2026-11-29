@@ -266,3 +266,53 @@ async def test_migrates_targets_from_version_0_1(
     assert rt.regler.settings.heater_gap == 1.5
     assert rt.regler.settings.heater_pv_release is False
     assert rt.regler.settings.work_mode == "Standard"
+
+
+async def test_night_buffer(hass: HomeAssistant, calls, freezer):
+    from homeassistant.util import dt as dt_util
+
+    PV = "sensor.pv_forecast_today"
+    hass.states.async_set(PV, "30.0", {"unit_of_measurement": "kWh"})
+    # 23:50 local time: before the default window 00:00-05:00.
+    now = dt_util.now()
+    freezer.move_to(now.replace(hour=23, minute=50, second=0, microsecond=0))
+    set_spa(hass, setpoint=25.0, water=24.0)
+    entry = await setup_entry(hass, freezer)
+
+    assert hass.states.get(entity(hass, "switch", "nachtpuffer")).state == "off"
+    assert hass.states.get(entity(hass, "time", "nachtpuffer_beginn")).state == "00:00:00"
+    assert hass.states.get(entity(hass, "time", "nachtpuffer_ende")).state == "05:00:00"
+    assert hass.states.get(entity(hass, "number", "nachtpuffer_anhebung")).state == "2.0"
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": entity(hass, "switch", "nachtpuffer")},
+        blocking=True,
+    )
+    active = entity(hass, "binary_sensor", "nachtpuffer_aktiv")
+    assert hass.states.get(active).state == "off"
+    calls.clear()
+
+    await tick(hass, freezer, 15 * 60)  # into the window
+    assert hass.states.get(active).state == "on"
+    climate = hass.states.get(entity(hass, "climate", "regler"))
+    assert climate.attributes["temperature"] == 25.0  # eco target unchanged
+    assert climate.attributes["wirksames_ziel"] == 27.0
+    assert calls == []  # heat pump only: water + 1 K = 25, already set
+    set_spa(hass, setpoint=25.0, water=25.0)
+    await tick(hass, freezer, 30)
+    assert calls == [26.0]  # follows the water, beyond eco
+
+    # A PV forecast over the limit skips the buffer.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_WORK_MODE: "Standard", "pv_forecast_sensor": PV}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 30)
+    assert hass.states.get(active).state == "off"
+    assert entry.runtime_data.regler.settings.night_buffer_enabled is True
+    hass.states.async_set(PV, "5.0", {"unit_of_measurement": "kWh"})
+    await tick(hass, freezer, 30)
+    assert hass.states.get(active).state == "on"

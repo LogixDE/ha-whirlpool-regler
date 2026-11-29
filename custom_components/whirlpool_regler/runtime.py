@@ -37,6 +37,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CLIMATE,
+    CONF_PV_FORECAST,
     CONF_WATER_SENSOR,
     CONF_WATERCARE,
     CONF_WORK_MODE,
@@ -51,7 +52,17 @@ _LOGGER = logging.getLogger(__name__)
 
 _BAD_STATES = (STATE_UNAVAILABLE, STATE_UNKNOWN, None)
 
-_SETTING_KEYS = ("active", "hysteresis_enabled", "span", "heater_gap")
+_SETTING_KEYS = (
+    "active",
+    "hysteresis_enabled",
+    "span",
+    "heater_gap",
+    "night_buffer_enabled",
+    "night_boost",
+    "night_start",
+    "night_end",
+    "night_pv_limit",
+)
 
 
 def _float(value: Any) -> float | None:
@@ -71,6 +82,7 @@ class WhirlpoolRuntime:
         self.climate_id: str = conf[CONF_CLIMATE]
         self.watercare_id: str = conf[CONF_WATERCARE]
         self.water_sensor_id: str | None = conf.get(CONF_WATER_SENSOR) or None
+        self.pv_forecast_id: str | None = conf.get(CONF_PV_FORECAST) or None
         self.regler = Regler(
             Settings(work_mode=conf.get(CONF_WORK_MODE, DEFAULT_WORK_MODE))
         )
@@ -81,6 +93,7 @@ class WhirlpoolRuntime:
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._lock = asyncio.Lock()
+        self._night_buffer_logged = False
 
     # --- lifecycle ----------------------------------------------------------
 
@@ -190,6 +203,16 @@ class WhirlpoolRuntime:
             return None
         return _float(climate.attributes.get(ATTR_CURRENT_TEMPERATURE))
 
+    @property
+    def pv_forecast(self) -> float | None:
+        """PV forecast for today in kWh (optional sensor)."""
+        if not self.pv_forecast_id:
+            return None
+        state = self.hass.states.get(self.pv_forecast_id)
+        if state is None or state.state in _BAD_STATES:
+            return None
+        return _float(state.state)
+
     def climate_attr(self, key: str) -> Any:
         climate = self.climate_state
         if climate is None or climate.state in _BAD_STATES:
@@ -229,8 +252,11 @@ class WhirlpoolRuntime:
             s.min_temp = _float(climate.attributes.get(ATTR_MIN_TEMP)) or s.min_temp
             s.max_temp = _float(climate.attributes.get(ATTR_MAX_TEMP)) or s.max_temp
             s.step = _float(climate.attributes.get(ATTR_TARGET_TEMP_STEP)) or s.step
+        local = dt_util.now()
         return Inputs(
             now=dt_util.utcnow().timestamp(),
+            minute_of_day=local.hour * 60 + local.minute,
+            pv_forecast=self.pv_forecast,
             mode=self.mode,
             water=self.water,
             setpoint=self.gecko_setpoint,
@@ -253,6 +279,14 @@ class WhirlpoolRuntime:
                 "new %s target",
                 self.decision.target,
                 self.regler.profile,
+            )
+        if self.decision.night_buffer != self._night_buffer_logged:
+            self._night_buffer_logged = self.decision.night_buffer
+            _LOGGER.info(
+                "Night buffer %s (eco target %s, effective %s)",
+                "started" if self.decision.night_buffer else "ended",
+                self.regler.target,
+                self.decision.target,
             )
         if self.decision.switch_mode is not None:
             _LOGGER.info(

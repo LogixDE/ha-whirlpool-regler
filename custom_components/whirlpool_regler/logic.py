@@ -11,6 +11,13 @@ profiles and two targets:
 The heater is also allowed while the PV release is on (set by a PV automation
 as long as the energy balance stays positive).
 
+Night buffer (eco only): inside a time window with cheap electricity
+(default 00:00-05:00) the eco target is raised by a boost, so the heat pump
+stores heat in the water while power is cheap. Outside the window the normal
+eco hysteresis lets the water cool down through the buffer before the heat
+pump runs again. The heater stays locked. When a PV forecast for the day is
+supplied and reaches a limit, the buffer is skipped: PV will heat for free.
+
 On top of the active target it derives the setpoint the spa gets:
 
 * Hysteresis (eco only): once the water has reached the eco target, the
@@ -114,6 +121,13 @@ class Settings:
     heater_pv_release: bool = False
     heater_gap: float = 1.0
     work_mode: str = "Standard"
+    night_buffer_enabled: bool = False
+    night_boost: float = 2.0
+    # Window in minutes after local midnight; start > end spans midnight.
+    night_start: int = 0
+    night_end: int = 300
+    # PV forecast (kWh, today) from which the buffer is skipped.
+    night_pv_limit: float = 20.0
     min_temp: float = 8.0
     max_temp: float = 40.0
     step: float = 0.5
@@ -129,6 +143,10 @@ class Inputs:
     setpoint: float | None
     available: bool = True
     heater_running: bool | None = None
+    # Local time in minutes after midnight (for the night buffer).
+    minute_of_day: int | None = None
+    # PV forecast for today in kWh, None when not configured or unknown.
+    pv_forecast: float | None = None
 
 
 @dataclass
@@ -141,6 +159,7 @@ class Decision:
     write: float | None = None
     switch_mode: str | None = None
     adopted_external: bool = False
+    night_buffer: bool = False
 
 
 @dataclass
@@ -167,6 +186,7 @@ class Regler:
     _heater_since: float | None = None
     _heater_off_since: float | None = None
     _shedding: bool = False
+    _boost: float = 0.0
 
     # --- persistence --------------------------------------------------------
 
@@ -191,6 +211,29 @@ class Regler:
     @property
     def target(self) -> float:
         return self.targets[TARGET_KEYS[self.profile]]
+
+    @property
+    def effective_target(self) -> float:
+        """Target including the night buffer boost."""
+        return self._clamp(self.target + self._boost)
+
+    @property
+    def night_buffer_active(self) -> bool:
+        return self._boost > EPS
+
+    def night_buffer_wanted(self, inp: Inputs) -> bool:
+        """Whether the night buffer applies right now."""
+        s = self.settings
+        if (
+            not s.night_buffer_enabled
+            or self.profile != PROFILE_ECO
+            or s.night_boost <= EPS
+            or inp.minute_of_day is None
+        ):
+            return False
+        if not in_window(inp.minute_of_day, s.night_start, s.night_end):
+            return False
+        return inp.pv_forecast is None or inp.pv_forecast < s.night_pv_limit
 
     @property
     def heater_locked(self) -> bool:
@@ -267,6 +310,7 @@ class Regler:
             # Paused: Gecko is in charge. A stable setpoint is the target, so
             # the Regler continues from there when it is switched back on.
             self._reset_control()
+            self._boost = 0.0
             if (
                 inp.mode == s.work_mode
                 and inp.now - self._last_write >= ECHO_WINDOW
@@ -291,9 +335,18 @@ class Regler:
                 phase=PHASE_WRONG_MODE, target=self.target, switch_mode=switch
             )
 
+        boost = s.night_boost if self.night_buffer_wanted(inp) else 0.0
+        if abs(boost - self._boost) > EPS:
+            # Window starts or ends: the target moves, the control restarts
+            # from the current water temperature. A lowered state stays, so
+            # the water cools down through the buffer after the window.
+            self._boost = boost
+            self._cap = None
+            self._reached_since = None
+
         adopted = self._check_external(inp)
 
-        target = self.target
+        target = self.effective_target
         water = inp.water
         hysteresis = s.hysteresis_enabled and self.profile == PROFILE_ECO
 
@@ -340,6 +393,7 @@ class Regler:
             desired=desired,
             write=write,
             adopted_external=adopted,
+            night_buffer=self.night_buffer_active,
         )
 
     # --- internals ----------------------------------------------------------
@@ -382,8 +436,9 @@ class Regler:
             self._commanded = None
             self._seen_since = -math.inf
             return False
-        # Someone else set a new value: it becomes the active target.
-        self.targets[TARGET_KEYS[self.profile]] = self._clamp(sp)
+        # Someone else set a new value: it becomes the active target (minus
+        # the night boost, so the spa keeps the value while the window lasts).
+        self.targets[TARGET_KEYS[self.profile]] = self._clamp(sp - self._boost)
         self._reset_control()
         self._commanded = sp
         self._pre_write_setpoint = None
@@ -444,3 +499,13 @@ class Regler:
     def _ceil(self, value: float) -> float:
         step = self.settings.step
         return round(math.ceil(value / step - 1e-6) * step, 2)
+
+
+def in_window(minute: int, start: int, end: int) -> bool:
+    """Whether minute (after midnight) lies in [start, end); start > end spans
+    midnight, start == end is an empty window."""
+    if start == end:
+        return False
+    if start < end:
+        return start <= minute < end
+    return minute >= start or minute < end

@@ -1,4 +1,4 @@
-"""Hysteresis switch of the Whirlpool-Regler."""
+"""Switches of the Whirlpool-Regler."""
 
 from __future__ import annotations
 
@@ -19,7 +19,13 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     runtime = entry.runtime_data
-    async_add_entities([HysteresisSwitch(runtime), HeaterPvReleaseSwitch(runtime)])
+    async_add_entities(
+        [
+            HysteresisSwitch(runtime),
+            HeaterPvReleaseSwitch(runtime),
+            NightBufferSwitch(runtime),
+        ]
+    )
 
 
 class HysteresisSwitch(RegelEntity, SwitchEntity):
@@ -59,3 +65,20 @@ class HeaterPvReleaseSwitch(RegelEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.runtime.async_set_setting("heater_pv_release", False)
+
+
+class NightBufferSwitch(RegelEntity, SwitchEntity):
+    """Raises the eco target inside the cheap night window (persisted)."""
+
+    def __init__(self, runtime) -> None:
+        super().__init__(runtime, "nachtpuffer")
+
+    @property
+    def is_on(self) -> bool:
+        return self.runtime.regler.settings.night_buffer_enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.runtime.async_set_setting("night_buffer_enabled", True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.runtime.async_set_setting("night_buffer_enabled", False)

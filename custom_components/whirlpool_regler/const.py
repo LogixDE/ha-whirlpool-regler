@@ -10,6 +10,7 @@ CONF_CLIMATE = "climate_entity"
 CONF_WATERCARE = "watercare_entity"
 CONF_WATER_SENSOR = "water_sensor"
 CONF_WORK_MODE = "work_mode"
+CONF_PV_FORECAST = "pv_forecast_sensor"
 
 # The watercare mode the spa always runs in. The Regler implements eco itself.
 DEFAULT_WORK_MODE = "Standard"
@@ -29,4 +30,5 @@ PLATFORMS = [
     Platform.NUMBER,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.TIME,
 ]

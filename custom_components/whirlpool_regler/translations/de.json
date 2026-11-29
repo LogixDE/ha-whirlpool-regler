@@ -24,10 +24,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Watercare-Modus",
-        "description": "Der Whirlpool läuft immer in diesem Watercare-Modus. Den Eco-Betrieb übernimmt der Regler selbst. Wird der Modus woanders umgestellt, schaltet der Regler nach einer Minute zurück.",
+        "title": "Optionen",
+        "description": "Der Whirlpool läuft immer im Arbeitsmodus. Den Eco-Betrieb übernimmt der Regler selbst. Wird der Modus woanders umgestellt, schaltet der Regler nach einer Minute zurück.",
         "data": {
-          "work_mode": "Arbeitsmodus"
+          "work_mode": "Arbeitsmodus",
+          "pv_forecast_sensor": "PV-Prognose heute (optional)"
+        },
+        "data_description": {
+          "pv_forecast_sensor": "Prognose der PV-Erzeugung für den laufenden Tag in kWh. Erreicht sie die PV-Grenze, fällt der Nachtpuffer aus."
         }
       }
     }
@@ -59,6 +63,12 @@
       },
       "badetemperatur": {
         "name": "Badetemperatur"
+      },
+      "nachtpuffer_anhebung": {
+        "name": "Nachtpuffer-Anhebung"
+      },
+      "nachtpuffer_pv_grenze": {
+        "name": "Nachtpuffer-PV-Grenze"
       }
     },
     "switch": {
@@ -67,6 +77,9 @@
       },
       "heizstab_pv_freigabe": {
         "name": "Heizstab-Freigabe (PV)"
+      },
+      "nachtpuffer": {
+        "name": "Nachtpuffer"
       }
     },
     "sensor": {
@@ -87,6 +100,17 @@
     "binary_sensor": {
       "heizstab_aktiv": {
         "name": "Heizstab aktiv"
+      },
+      "nachtpuffer_aktiv": {
+        "name": "Nachtpuffer aktiv"
+      }
+    },
+    "time": {
+      "nachtpuffer_beginn": {
+        "name": "Nachtpuffer Beginn"
+      },
+      "nachtpuffer_ende": {
+        "name": "Nachtpuffer Ende"
       }
     }
   }
