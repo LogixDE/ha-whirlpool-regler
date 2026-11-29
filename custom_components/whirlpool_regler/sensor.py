@@ -40,5 +40,6 @@ class PhaseSensor(RegelEntity, SensorEntity):
             "geplanter_sollwert": d.desired,
             "gecko_sollwert": self.runtime.gecko_setpoint,
             "profil": self.runtime.regler.profile,
+            "nachtpuffer_aktiv": d.night_buffer,
             "watercare_modus": self.runtime.mode,
         }

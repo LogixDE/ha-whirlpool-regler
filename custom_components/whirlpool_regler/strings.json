@@ -24,10 +24,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Watercare mode",
-        "description": "The spa always runs in this watercare mode; the Regler implements eco itself and switches back after a minute if the mode is changed elsewhere.",
+        "title": "Options",
+        "description": "The spa always runs in the work mode; the Regler implements eco itself and switches back after a minute if the mode is changed elsewhere.",
         "data": {
-          "work_mode": "Work mode"
+          "work_mode": "Work mode",
+          "pv_forecast_sensor": "PV forecast today (optional)"
+        },
+        "data_description": {
+          "pv_forecast_sensor": "Energy forecast for the current day in kWh. If it reaches the PV limit, the night buffer is skipped."
         }
       }
     }
@@ -59,6 +63,12 @@
       },
       "badetemperatur": {
         "name": "Bathing temperature"
+      },
+      "nachtpuffer_anhebung": {
+        "name": "Night buffer boost"
+      },
+      "nachtpuffer_pv_grenze": {
+        "name": "Night buffer PV limit"
       }
     },
     "switch": {
@@ -67,6 +77,9 @@
       },
       "heizstab_pv_freigabe": {
         "name": "Heater release (PV)"
+      },
+      "nachtpuffer": {
+        "name": "Night buffer"
       }
     },
     "sensor": {
@@ -87,6 +100,17 @@
     "binary_sensor": {
       "heizstab_aktiv": {
         "name": "Heater running"
+      },
+      "nachtpuffer_aktiv": {
+        "name": "Night buffer active"
+      }
+    },
+    "time": {
+      "nachtpuffer_beginn": {
+        "name": "Night buffer start"
+      },
+      "nachtpuffer_ende": {
+        "name": "Night buffer end"
       }
     }
   }

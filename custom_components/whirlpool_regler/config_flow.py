@@ -20,6 +20,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_CLIMATE,
+    CONF_PV_FORECAST,
     CONF_WATER_SENSOR,
     CONF_WATERCARE,
     CONF_WORK_MODE,
@@ -37,13 +38,16 @@ def _mode_options(hass: HomeAssistant, watercare_id: str | None) -> list[str]:
     return [o for o in options if o not in NON_SELECTABLE_MODES]
 
 
-def _work_mode_schema(modes: list[str], current: str) -> vol.Schema:
+def _options_schema(modes: list[str], current: str) -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(CONF_WORK_MODE, default=current): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=modes, mode=selector.SelectSelectorMode.DROPDOWN
                 )
+            ),
+            vol.Optional(CONF_PV_FORECAST): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=SENSOR_DOMAIN)
             ),
         }
     )
@@ -110,5 +114,8 @@ class WhirlpoolReglerOptionsFlow(OptionsFlow):
         if current not in modes:
             modes = [current, *modes]
         return self.async_show_form(
-            step_id="init", data_schema=_work_mode_schema(modes, current)
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                _options_schema(modes, current), self.config_entry.options
+            ),
         )

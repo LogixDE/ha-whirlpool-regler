@@ -7,6 +7,7 @@ Eine Regelschicht für Home Assistant, die auf der [Gecko-Integration](https://g
   - **Baden:** heizt auf die Badetemperatur, nur Wärmepumpe.
   - **Baden+:** heizt auf die Badetemperatur, Heizstab erlaubt (schnell).
 - **Hysterese gegen Takten der Wärmepumpe (im Eco-Profil).** Hat das Wasser die Eco-Temperatur erreicht, senkt der Regler den Gecko-Sollwert auf Ziel − Spanne − 0,5 K. Ist das Wasser um die Spanne abgekühlt, setzt er wieder das Ziel. Die Wärmepumpe heizt dann am Stück durch, statt alle paar Minuten kurz anzuspringen.
+- **Nachtpuffer (im Eco-Profil).** Im günstigen Nachtfenster (Standard 00:00–05:00) hebt der Regler das Eco-Ziel um die Anhebung (Standard 2 K) an. Die Wärmepumpe speichert dann billigen Nachtstrom als Wärme im Wasser, der Heizstab bleibt gesperrt. Nach dem Fenster gilt wieder das Eco-Ziel: Das Wasser bleibt abgesenkt und kühlt durch den Puffer ab, bevor die Wärmepumpe tagsüber wieder anspringt. Liefert der optionale PV-Prognosesensor für den Tag mindestens die PV-Grenze, fällt der Puffer aus, weil die PV tagsüber gratis heizt.
 - **Heizstab sperren.** Im Modus Smart Heat schaltet der Gecko den Heizstab zu, wenn der Abstand zwischen Sollwert und Wasser groß ist. Außer in Baden+ und bei eingeschalteter PV-Freigabe ist der Heizstab gesperrt: Der Regler hält den Gecko-Sollwert bei Wasser + Abstand und zieht ihn mit dem Wasser nach oben, bis das Ziel erreicht ist.
 - **Heizstab-Abwurf.** Der Gecko hält einen einmal gestarteten Heizstab auch bei kleinem Abstand an. Läuft er trotz Sperre länger als 60 s, setzt der Regler den Gecko-Sollwert kurz unter die Wassertemperatur, bis der Heizstab 30 s aus ist, und setzt danach wieder Wasser + Abstand.
 - **Watercare-Modus festhalten.** Stellt jemand den Watercare-Modus in der App oder am Bedienteil um, schaltet der Regler nach einer Minute zurück auf Standard. In einem anderen Modus schreibt er nie.
@@ -24,10 +25,17 @@ Die Gecko-API bietet keinen direkten Zugriff auf den Heizstab oder den Wärmepum
 | `number.whirlpool_regler_hysterese_spanne` | Spanne der Hysterese, 0,5–2 K |
 | `number.whirlpool_regler_abstand_bei_gesperrtem_heizstab` | Abstand Wasser → Sollwert bei gesperrtem Heizstab, 0,5–2 K |
 | `switch.whirlpool_regler_hysterese` | Hysterese ein/aus |
+| `switch.whirlpool_regler_nachtpuffer` | Nachtpuffer ein/aus (Standard: aus) |
+| `number.whirlpool_regler_nachtpuffer_anhebung` | Anhebung des Eco-Ziels im Nachtfenster, 0,5–5 K |
+| `number.whirlpool_regler_nachtpuffer_pv_grenze` | PV-Prognose (kWh, heute), ab der der Nachtpuffer ausfällt |
+| `time.whirlpool_regler_nachtpuffer_beginn` / `_ende` | Nachtfenster (Ortszeit; Beginn nach Ende = über Mitternacht) |
+| `binary_sensor.whirlpool_regler_nachtpuffer_aktiv` | Hebt der Nachtpuffer gerade an; Attribut `wirksames_ziel` |
 | `sensor.whirlpool_regler_regelphase` | `wartet`, `pausiert`, `falscher_modus`, `heizen`, `heizen_ohne_heizstab`, `ziel_erreicht`, `abgesenkt`, `heizstab_abwurf` |
 | `binary_sensor.whirlpool_regler_heizstab_aktiv` | Läuft der Heizstab gerade (aus `heat_source` des Gecko-Thermostats) |
 
-Den Watercare-Modus, in dem der Whirlpool läuft, stellst du in den Optionen der Integration ein (Standard: Standard).
+Den Watercare-Modus, in dem der Whirlpool läuft, stellst du in den Optionen der Integration ein (Standard: Standard). Dort wählst du auch den optionalen PV-Prognosesensor für den Nachtpuffer (Erzeugung heute in kWh, z. B. von Open-Meteo Solar Forecast oder Forecast.Solar).
+
+Der Thermostat zeigt als Ziel immer die eingestellte Eco- bzw. Badetemperatur. Das Ziel inklusive Nachtpuffer steht im Attribut `wirksames_ziel`. Ändert jemand während des Nachtfensters den Sollwert am Gecko, wird der Wert abzüglich der Anhebung zur neuen Eco-Temperatur.
 
 ## Was der Regler an Gecko-Eigenheiten abfängt
 

@@ -23,6 +23,7 @@ from custom_components.whirlpool_regler.logic import (
     Inputs,
     Regler,
     Settings,
+    in_window,
 )
 
 
@@ -48,6 +49,8 @@ class Spa:
         self.writes: list[tuple[str, float]] = []
         self.mode_switches: list[str] = []
         self.drop_writes = False
+        self.minute: int | None = None
+        self.pv: float | None = None
 
     @property
     def setpoint(self):
@@ -63,6 +66,8 @@ class Spa:
                 setpoint=self.setpoint,
                 available=self.available,
                 heater_running=self.heater,
+                minute_of_day=self.minute,
+                pv_forecast=self.pv,
             ),
             force=force,
         )
@@ -393,3 +398,103 @@ def test_pv_release_switches_heater_on_and_off_dynamically():
     assert spa.setpoints["Standard"] == 33.0
     # Gecko keeps the heater latched: it is shed after the delay.
     assert spa.run(HEATER_SHED_DELAY + 30).phase == PHASE_SHEDDING
+
+
+# --- night buffer -----------------------------------------------------------
+
+
+def night(**settings):
+    settings.setdefault("night_buffer_enabled", True)
+    settings.setdefault("heater_pv_release", False)
+    return make(eco=26.0, bath=39.0, span=1.0, **settings)
+
+
+def test_in_window():
+    assert in_window(0, 0, 300)
+    assert in_window(299, 0, 300)
+    assert not in_window(300, 0, 300)
+    assert in_window(23 * 60, 22 * 60, 300)
+    assert in_window(60, 22 * 60, 300)
+    assert not in_window(12 * 60, 22 * 60, 300)
+    assert not in_window(100, 100, 100)
+
+
+def test_night_buffer_raises_eco_target_in_window_and_cools_down_after():
+    spa = Spa(night(), water=25.5, setpoints={"Standard": 24.5})
+    spa.minute = 23 * 60
+    spa.run(120)
+    # Before the window: lowered band of normal eco hysteresis.
+    assert spa.r.lowered or spa.setpoints["Standard"] <= 26.0
+
+    spa.minute = 0
+    d = spa.step(15)
+    assert d.night_buffer
+    assert d.target == 28.0
+    # Heat pump only: heater locked, so the setpoint is capped at water + 1 K.
+    assert d.phase == PHASE_HEATING_NO_HEATER
+    assert spa.setpoints["Standard"] == 26.5
+    spa.water = 28.0
+    spa.run(REACHED_DELAY + 30)
+    assert spa.r.lowered
+    assert spa.setpoints["Standard"] == 26.5  # 28 - 1 - 0.5
+
+    # Window ends: eco target again, water stays lowered and cools down.
+    spa.minute = 300
+    d = spa.run(30)
+    assert not d.night_buffer
+    assert d.target == 26.0
+    assert d.phase == PHASE_LOWERED
+    assert spa.setpoints["Standard"] == 24.5
+    spa.water = 25.5
+    assert spa.run(600).phase == PHASE_LOWERED
+    spa.water = 25.0
+    assert spa.step(15).phase in (PHASE_HEATING, PHASE_HEATING_NO_HEATER)
+    assert spa.r.targets["eco"] == 26.0
+
+
+def test_night_buffer_ending_while_heating_stops_at_eco():
+    spa = Spa(night(), water=25.0, setpoints={"Standard": 26.0})
+    spa.minute = 60
+    spa.run(120)
+    spa.water = 27.0
+    spa.run(30)
+    assert not spa.r.lowered
+    spa.minute = 300
+    spa.run(REACHED_DELAY + 30)
+    assert spa.r.lowered
+    assert spa.setpoints["Standard"] == 24.5
+    assert spa.r.targets["eco"] == 26.0
+
+
+def test_night_buffer_only_in_eco():
+    spa = Spa(night(profile="baden"), water=38.0, setpoints={"Standard": 39.0})
+    spa.minute = 60
+    d = spa.run(120)
+    assert not d.night_buffer
+    assert d.target == 39.0
+
+
+def test_night_buffer_off_switch_and_pv_limit():
+    spa = Spa(night(night_buffer_enabled=False), water=25.0)
+    spa.minute = 60
+    assert not spa.run(60).night_buffer
+
+    spa = Spa(night(night_pv_limit=20.0), water=25.0)
+    spa.minute = 60
+    spa.pv = 25.0
+    assert not spa.run(60).night_buffer
+    spa.pv = 8.0
+    assert spa.step(15).night_buffer
+    spa.pv = None  # forecast unknown: buffer applies
+    assert spa.step(15).night_buffer
+
+
+def test_external_change_during_night_buffer_keeps_reported_value():
+    spa = Spa(night(hysteresis_enabled=False), water=27.9)
+    spa.minute = 60
+    spa.run(120)
+    assert spa.setpoints["Standard"] == 28.0
+    spa.setpoints["Standard"] = 29.0
+    spa.run(EXTERNAL_STABLE + ECHO_WINDOW + 30)
+    assert spa.r.targets["eco"] == 27.0
+    assert spa.setpoints["Standard"] == 29.0

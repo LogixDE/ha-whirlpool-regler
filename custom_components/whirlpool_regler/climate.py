@@ -101,6 +101,8 @@ class RegelClimate(RegelEntity, ClimateEntity):
             "eco_temperatur": self.runtime.regler.targets["eco"],
             "badetemperatur": self.runtime.regler.targets["baden"],
             "heizstab_erlaubt": not self.runtime.regler.heater_locked,
+            "nachtpuffer_aktiv": d.night_buffer,
+            "wirksames_ziel": d.target,
             "watercare_modus": self.runtime.mode,
             "heat_source": self.runtime.heat_source,
         }

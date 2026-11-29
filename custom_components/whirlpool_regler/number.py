@@ -9,7 +9,7 @@ from homeassistant.components.number import (
     NumberEntity,
     NumberMode,
 )
-from homeassistant.const import EntityCategory, UnitOfTemperature
+from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -24,12 +24,25 @@ class _Spec:
     minimum: float
     maximum: float
     step: float
+    unit: str = UnitOfTemperature.KELVIN
+    config: bool = True
 
 
 SPECS = (
     # The span stays at most 2 K: a larger gap makes Smart Heat use the heater.
     _Spec("hysterese", "span", 0.5, 2.0, 0.5),
     _Spec("heizstab_abstand", "heater_gap", 0.5, 2.0, 0.5),
+    # The boost may be larger: while heating, the heater lock caps the gap.
+    _Spec("nachtpuffer_anhebung", "night_boost", 0.5, 5.0, 0.5, config=False),
+    _Spec(
+        "nachtpuffer_pv_grenze",
+        "night_pv_limit",
+        0.0,
+        200.0,
+        1.0,
+        unit=UnitOfEnergy.KILO_WATT_HOUR,
+        config=False,
+    ),
 )
 
 
@@ -49,13 +62,14 @@ async def async_setup_entry(
 
 
 class RegelNumber(RegelEntity, NumberEntity):
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_native_unit_of_measurement = UnitOfTemperature.KELVIN
     _attr_mode = NumberMode.BOX
 
     def __init__(self, runtime, spec: _Spec) -> None:
         super().__init__(runtime, spec.key)
         self._spec = spec
+        self._attr_native_unit_of_measurement = spec.unit
+        if spec.config:
+            self._attr_entity_category = EntityCategory.CONFIG
         self._attr_native_min_value = spec.minimum
         self._attr_native_max_value = spec.maximum
         self._attr_native_step = spec.step
