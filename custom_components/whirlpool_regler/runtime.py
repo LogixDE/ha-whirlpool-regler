@@ -245,6 +245,11 @@ class WhirlpoolRuntime:
             and self.mode is not None
         )
 
+    @property
+    def heating(self) -> bool | None:
+        action = self.gecko_hvac_action
+        return None if action is None else action == "heating"
+
     def _inputs(self) -> Inputs:
         climate = self.climate_state
         if climate is not None and climate.state not in _BAD_STATES:
@@ -262,6 +267,7 @@ class WhirlpoolRuntime:
             setpoint=self.gecko_setpoint,
             available=self.available,
             heater_running=self.heater_running,
+            heating=self.heating,
         )
 
     # --- evaluation ---------------------------------------------------------

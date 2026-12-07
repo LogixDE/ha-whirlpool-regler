@@ -28,10 +28,14 @@ On top of the active target it derives the setpoint the spa gets:
   the gap between setpoint and water is large. While the heater is locked
   (every profile except baden_plus, unless the PV release is on),
   the setpoint is kept at water + gap (rounded up to the setpoint step) and
-  tracked upwards as the water warms, never beyond the target.
+  tracked upwards as the water warms, never beyond the target. It follows the
+  water down only while nothing heats (the reading often drops when the
+  circulation starts and the stale value in the pipe is flushed).
 * Heater shedding: Gecko keeps a running heater on even when the gap gets
   small. If it runs although it is locked, the setpoint is dropped below the
-  water until the heater is off.
+  water until the heater is off. Shedding also stops the heat pump, and Gecko
+  may start with the heater again. After HEATER_SHED_LIMIT attempts in a row
+  heating therefore rests for HEATER_PAUSE instead of cycling endlessly.
 
 Gecko quirks the logic filters:
 
@@ -87,6 +91,11 @@ MAX_RETRIES = 3
 HEATER_SHED_DELAY = 60.0
 # Seconds the heater must be off before the capped setpoint is restored.
 HEATER_OFF_HOLD = 30.0
+# Sheddings in a row after which heating pauses, and for how long (seconds).
+HEATER_SHED_LIMIT = 2
+HEATER_PAUSE = 1800.0
+# Seconds of heating without the heater after which sheddings are forgotten.
+HEATER_CLEAN_RUN = 600.0
 
 EPS = 0.01
 
@@ -98,6 +107,7 @@ PHASE_HEATING_NO_HEATER = "heizen_ohne_heizstab"
 PHASE_HOLDING = "ziel_erreicht"
 PHASE_LOWERED = "abgesenkt"
 PHASE_SHEDDING = "heizstab_abwurf"
+PHASE_HEATER_PAUSE = "heizstab_pause"
 
 PHASES = [
     PHASE_WAITING,
@@ -108,6 +118,7 @@ PHASES = [
     PHASE_HOLDING,
     PHASE_LOWERED,
     PHASE_SHEDDING,
+    PHASE_HEATER_PAUSE,
 ]
 
 
@@ -143,6 +154,8 @@ class Inputs:
     setpoint: float | None
     available: bool = True
     heater_running: bool | None = None
+    # Whether any heat source is running, None when unknown.
+    heating: bool | None = None
     # Local time in minutes after midnight (for the night buffer).
     minute_of_day: int | None = None
     # PV forecast for today in kWh, None when not configured or unknown.
@@ -186,6 +199,9 @@ class Regler:
     _heater_since: float | None = None
     _heater_off_since: float | None = None
     _shedding: bool = False
+    _shed_count: int = 0
+    _pause_until: float | None = None
+    _clean_since: float | None = None
     _boost: float = 0.0
 
     # --- persistence --------------------------------------------------------
@@ -370,7 +386,7 @@ class Regler:
             self._cap = None
         elif self.heater_locked and water + s.heater_gap < target - EPS:
             cap = self._ceil(water + s.heater_gap)
-            if self._cap is not None:
+            if self._cap is not None and inp.heating is not False:
                 cap = max(cap, self._cap)
             cap = min(cap, target)
             self._cap = cap
@@ -383,7 +399,11 @@ class Regler:
 
         if self._update_shedding(inp):
             desired = min(desired, self._floor(water) - s.step)
-            phase = PHASE_SHEDDING
+            phase = (
+                PHASE_SHEDDING if self._pause_until is None else PHASE_HEATER_PAUSE
+            )
+            # Restart from the water temperature measured then.
+            self._cap = None
 
         desired = self._clamp(desired)
         write = self._maybe_write(inp, desired, force=force)
@@ -402,9 +422,15 @@ class Regler:
         self.lowered = False
         self._cap = None
         self._reached_since = None
+        self._reset_shedding()
+
+    def _reset_shedding(self) -> None:
         self._shedding = False
         self._heater_since = None
         self._heater_off_since = None
+        self._shed_count = 0
+        self._pause_until = None
+        self._clean_since = None
 
     def _check_external(self, inp: Inputs) -> bool:
         """Take over a setpoint someone else wrote; retry lost own writes."""
@@ -446,26 +472,43 @@ class Regler:
         return True
 
     def _update_shedding(self, inp: Inputs) -> bool:
-        """Track whether a locked heater has to be forced off."""
+        """Track whether a locked heater has to be forced off (or kept off)."""
         if not self.heater_locked or self.lowered:
-            self._shedding = False
-            self._heater_since = None
-            self._heater_off_since = None
+            self._reset_shedding()
             return False
+        if self._pause_until is not None:
+            if inp.now < self._pause_until:
+                return True
+            self._reset_shedding()
         if inp.heater_running:
             self._heater_off_since = None
+            self._clean_since = None
             if self._heater_since is None:
                 self._heater_since = inp.now
-            if inp.now - self._heater_since >= HEATER_SHED_DELAY:
+            if (
+                not self._shedding
+                and inp.now - self._heater_since >= HEATER_SHED_DELAY
+            ):
                 self._shedding = True
+                self._shed_count += 1
+            return self._shedding
+        self._heater_since = None
+        if self._shedding:
+            if self._heater_off_since is None:
+                self._heater_off_since = inp.now
+            if inp.now - self._heater_off_since >= HEATER_OFF_HOLD:
+                self._shedding = False
+                self._heater_off_since = None
+                if self._shed_count >= HEATER_SHED_LIMIT:
+                    self._pause_until = inp.now + HEATER_PAUSE
+                    return True
+        elif inp.heating:
+            if self._clean_since is None:
+                self._clean_since = inp.now
+            if inp.now - self._clean_since >= HEATER_CLEAN_RUN:
+                self._shed_count = 0
         else:
-            self._heater_since = None
-            if self._shedding:
-                if self._heater_off_since is None:
-                    self._heater_off_since = inp.now
-                if inp.now - self._heater_off_since >= HEATER_OFF_HOLD:
-                    self._shedding = False
-                    self._heater_off_since = None
+            self._clean_since = None
         return self._shedding
 
     def _maybe_write(self, inp: Inputs, desired: float, *, force: bool) -> float | None:

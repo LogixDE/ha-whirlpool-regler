@@ -93,6 +93,7 @@
           "ziel_erreicht": "Target reached",
           "abgesenkt": "Lowered (hysteresis)",
           "heizstab_abwurf": "Shedding heater",
+          "heizstab_pause": "Paused (heater kept starting)",
           "falscher_modus": "Wrong watercare mode"
         }
       }
