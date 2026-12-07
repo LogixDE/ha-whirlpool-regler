@@ -7,9 +7,12 @@ import pytest
 from custom_components.whirlpool_regler.logic import (
     ECHO_WINDOW,
     EXTERNAL_STABLE,
+    HEATER_CLEAN_RUN,
     HEATER_OFF_HOLD,
+    HEATER_PAUSE,
     HEATER_SHED_DELAY,
     MODE_ENFORCE_DELAY,
+    PHASE_HEATER_PAUSE,
     PHASE_HEATING,
     PHASE_HEATING_NO_HEATER,
     PHASE_HOLDING,
@@ -46,6 +49,7 @@ class Spa:
         self.setpoints = dict(setpoints or {"Away": 22.0, "Standard": 30.0})
         self.available = True
         self.heater = False
+        self.heating: bool | None = None
         self.writes: list[tuple[str, float]] = []
         self.mode_switches: list[str] = []
         self.drop_writes = False
@@ -66,6 +70,7 @@ class Spa:
                 setpoint=self.setpoint,
                 available=self.available,
                 heater_running=self.heater,
+                heating=self.heating,
                 minute_of_day=self.minute,
                 pv_forecast=self.pv,
             ),
@@ -498,3 +503,89 @@ def test_external_change_during_night_buffer_keeps_reported_value():
     spa.run(EXTERNAL_STABLE + ECHO_WINDOW + 30)
     assert spa.r.targets["eco"] == 27.0
     assert spa.setpoints["Standard"] == 29.0
+
+
+# --- heater loop (night of 2026-12-07) ----------------------------------------
+
+
+def simulate_heater_first(spa, seconds):
+    """Gecko starts the heater 90 s after the setpoint rises above the water
+    and keeps it on until the setpoint drops below. Returns heater starts."""
+    starts, demand = 0, 0.0
+    for _ in range(int(seconds / 15)):
+        spa.step(15)
+        if spa.setpoint > spa.water:
+            demand += 15
+            on = demand >= 90
+        else:
+            demand, on = 0.0, False
+        starts += on and not spa.heater
+        spa.heater = spa.heating = on
+    return starts
+
+
+def test_heater_first_start_does_not_loop():
+    spa = Spa(night(), water=25.5, setpoints={"Standard": 24.5})
+    spa.minute = 60
+    spa.heating = False
+    assert simulate_heater_first(spa, 3600) <= 4  # was 19 in one hour
+    assert spa.r.targets["eco"] == 26.0
+
+
+def shed_once(spa):
+    spa.heater = spa.heating = True
+    assert spa.run(HEATER_SHED_DELAY + 30).phase == PHASE_SHEDDING
+    spa.heater = spa.heating = False
+    return spa.run(HEATER_OFF_HOLD + 30)
+
+
+def test_pause_after_two_sheddings_then_retry():
+    spa = Spa(night(), water=25.0, setpoints={"Standard": 24.5})
+    spa.minute = 60
+    spa.run(60)
+    assert shed_once(spa).phase == PHASE_HEATING_NO_HEATER
+    assert shed_once(spa).phase == PHASE_HEATER_PAUSE
+    assert spa.setpoints["Standard"] == 24.5
+    assert spa.run(HEATER_PAUSE - 120).phase == PHASE_HEATER_PAUSE
+    assert spa.run(150).phase == PHASE_HEATING_NO_HEATER
+    assert spa.setpoints["Standard"] == 26.0
+    assert spa.r.targets["eco"] == 26.0
+
+
+def test_heating_without_heater_forgets_sheddings():
+    spa = Spa(night(), water=25.0, setpoints={"Standard": 24.5})
+    spa.minute = 60
+    spa.run(60)
+    shed_once(spa)
+    spa.heating = True
+    spa.run(HEATER_CLEAN_RUN + 30)
+    assert shed_once(spa).phase == PHASE_HEATING_NO_HEATER
+
+
+@pytest.mark.parametrize("command", ["profile", "release"])
+def test_user_command_ends_heater_pause(command):
+    spa = Spa(night(), water=25.0, setpoints={"Standard": 24.5})
+    spa.minute = 60
+    spa.run(60)
+    shed_once(spa)
+    assert shed_once(spa).phase == PHASE_HEATER_PAUSE
+    if command == "profile":
+        spa.r.set_profile("baden_plus")
+    else:
+        spa.r.settings.heater_pv_release = True
+    assert spa.step(1, force=True).phase == PHASE_HEATING
+
+
+def test_cap_follows_water_down_only_while_not_heating():
+    spa = Spa(night(), water=25.5, setpoints={"Standard": 24.5})
+    spa.minute = 60
+    spa.heating = False
+    spa.run(60)
+    assert spa.setpoints["Standard"] == 26.5
+    spa.water = 25.0
+    spa.run(30)
+    assert spa.setpoints["Standard"] == 26.0
+    spa.heating = True
+    spa.water = 24.5
+    spa.run(30)
+    assert spa.setpoints["Standard"] == 26.0

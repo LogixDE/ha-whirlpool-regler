@@ -93,6 +93,7 @@
           "ziel_erreicht": "Ziel erreicht",
           "abgesenkt": "Abgesenkt (Hysterese)",
           "heizstab_abwurf": "Heizstab wird abgeworfen",
+          "heizstab_pause": "Pause (Heizstab sprang wiederholt an)",
           "falscher_modus": "Falscher Watercare-Modus"
         }
       }
